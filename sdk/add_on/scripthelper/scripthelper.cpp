@@ -54,7 +54,17 @@ int CompareRelation(asIScriptEngine *engine, void *lobj, void *robj, int typeId,
 		ctx->Prepare(func);
 		ctx->SetObject(lobj);
 		ctx->SetArgAddress(0, robj);
-		int r = ctx->Execute();
+		int r;
+		try
+		{
+			r = ctx->Execute();
+		}
+		catch (...)
+		{
+			// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+			ctx->Release();
+			throw;
+		}
 		if( r == asEXECUTION_FINISHED )
 		{
 			result = (int)ctx->GetReturnDWord();
@@ -111,7 +121,17 @@ int CompareEquality(asIScriptEngine *engine, void *lobj, void *robj, int typeId,
 		ctx->Prepare(func);
 		ctx->SetObject(lobj);
 		ctx->SetArgAddress(0, robj);
-		int r = ctx->Execute();
+		int r;
+		try
+		{
+			r = ctx->Execute();
+		}
+		catch (...)
+		{
+			// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+			ctx->Release();
+			throw;
+		}
 		if( r == asEXECUTION_FINISHED )
 		{
 			result = ctx->GetReturnByte() ? true : false;
@@ -176,7 +196,17 @@ int ExecuteString(asIScriptEngine *engine, const char *code, void *ref, int refT
 	if (r >= 0)
 	{
 		// Execute the function
-		r = execCtx->Execute();
+		try
+		{
+			r = execCtx->Execute();
+		}
+		catch (...)
+		{
+			// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+			func->Release();
+			if( !ctx ) engine->ReturnContext(execCtx);
+			throw;
+		}
 
 		// Unless the provided type was void retrieve it's value
 		if (ref != 0 && refTypeId != asTYPEID_VOID)

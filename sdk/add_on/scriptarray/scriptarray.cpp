@@ -5,6 +5,7 @@
 #include <stdio.h> // snprintf
 #include <string>
 #include <algorithm> // std::sort
+#include <exception> // std::exception_ptr
 
 #include "scriptarray.h"
 
@@ -581,7 +582,16 @@ void CScriptArray::SetValue(asUINT index, void *value)
 				ctx->SetObject(ptr);
 				ctx->SetArgAddress(0, value);
 				// TODO: Handle errors
-				ctx->Execute();
+				try
+				{
+					ctx->Execute();
+				}
+				catch (...)
+				{
+					// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+					engine->ReturnContext(ctx);
+					throw;
+				}
 				engine->ReturnContext(ctx);
 			}
 			else
@@ -1115,12 +1125,24 @@ bool CScriptArray::operator==(const CScriptArray &other) const
 	// Check if all elements are equal
 	bool isEqual = true;
 	SArrayCache *cache = reinterpret_cast<SArrayCache*>(objType->GetUserData(ARRAY_CACHE));
-	for( asUINT n = 0; n < GetSize(); n++ )
-		if( !Equals(At(n), other.At(n), cmpContext, cache) )
-		{
-			isEqual = false;
-			break;
-		}
+	try
+	{
+		for( asUINT n = 0; n < GetSize(); n++ )
+			if( !Equals(At(n), other.At(n), cmpContext, cache) )
+			{
+				isEqual = false;
+				break;
+			}
+	}
+	catch (...)
+	{
+		// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+		if( isNested )
+			cmpContext->PopState();
+		else
+			cmpContext->Release();
+		throw;
+	}
 
 	if( cmpContext )
 	{
@@ -1327,14 +1349,26 @@ int CScriptArray::Find(asUINT startAt, void *value) const
 	int ret = -1;
 	asUINT size = GetSize();
 
-	for( asUINT i = startAt; i < size; i++ )
+	try
 	{
-		// value passed by reference
-		if( Equals(At(i), value, cmpContext, cache) )
+		for( asUINT i = startAt; i < size; i++ )
 		{
-			ret = (int)i;
-			break;
+			// value passed by reference
+			if( Equals(At(i), value, cmpContext, cache) )
+			{
+				ret = (int)i;
+				break;
+			}
 		}
+	}
+	catch (...)
+	{
+		// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+		if( isNested )
+			cmpContext->PopState();
+		else
+			cmpContext->Release();
+		throw;
 	}
 
 	if( cmpContext )
@@ -1504,11 +1538,15 @@ void CScriptArray::Sort(asUINT startAt, asUINT count, bool asc)
 		if( cmpContext == 0 )
 			cmpContext = objType->GetEngine()->RequestContext();
 
-		// Do the sorting
+		// Do the sorting. The comparison must not throw, as std::sort would lose or
+		// duplicate the handle it holds, so it keeps an application exception that
+		// leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS) and rethrows it at the end.
+		std::exception_ptr appException;
 		struct {
 			bool               asc;
 			asIScriptContext  *cmpContext;
 			asIScriptFunction *cmpFunc;
+			std::exception_ptr *appException;
 			bool operator()(void *a, void *b) const
 			{
 				if( !asc )
@@ -1526,13 +1564,21 @@ void CScriptArray::Sort(asUINT startAt, asUINT count, bool asc)
 				if( b == 0 ) return false;
 
 				// Execute object opCmp
-				if( cmpFunc )
+				if( cmpFunc && !*appException )
 				{
 					// TODO: Add proper error handling
 					r = cmpContext->Prepare(cmpFunc); assert(r >= 0);
 					r = cmpContext->SetObject(a); assert(r >= 0);
 					r = cmpContext->SetArgObject(0, b); assert(r >= 0);
-					r = cmpContext->Execute();
+					try
+					{
+						r = cmpContext->Execute();
+					}
+					catch (...)
+					{
+						*appException = std::current_exception();
+						return false;
+					}
 
 					if( r == asEXECUTION_FINISHED )
 					{
@@ -1542,7 +1588,7 @@ void CScriptArray::Sort(asUINT startAt, asUINT count, bool asc)
 
 				return false;
 			}
-		} customLess = {asc, cmpContext, cache ? cache->cmpFunc : 0};
+		} customLess = {asc, cmpContext, cache ? cache->cmpFunc : 0, &appException};
 		std::sort((void**)GetArrayItemPointer(start), (void**)GetArrayItemPointer(end), customLess);
 
 		// Clean up
@@ -1558,6 +1604,9 @@ void CScriptArray::Sort(asUINT startAt, asUINT count, bool asc)
 			else
 				objType->GetEngine()->ReturnContext(cmpContext);
 		}
+
+		if( appException )
+			std::rethrow_exception(appException);
 	}
 	else
 	{
@@ -1627,25 +1676,37 @@ void CScriptArray::Sort(asIScriptFunction *func, asUINT startAt, asUINT count)
 
 	// Bubble sort
 	// TODO: optimize: Use an efficient sort algorithm
-	for (asUINT i = start; i+1 < end; i++)
+	try
 	{
-		asUINT best = i;
-		for (asUINT j = i + 1; j < end; j++)
+		for (asUINT i = start; i+1 < end; i++)
 		{
-			cmpContext->Prepare(func);
-			cmpContext->SetArgAddress(0, At(j));
-			cmpContext->SetArgAddress(1, At(best));
-			int r = cmpContext->Execute();
-			if (r != asEXECUTION_FINISHED)
-				break;
-			if (*(bool*)(cmpContext->GetAddressOfReturnValue()))
-				best = j;
-		}
+			asUINT best = i;
+			for (asUINT j = i + 1; j < end; j++)
+			{
+				cmpContext->Prepare(func);
+				cmpContext->SetArgAddress(0, At(j));
+				cmpContext->SetArgAddress(1, At(best));
+				int r = cmpContext->Execute();
+				if (r != asEXECUTION_FINISHED)
+					break;
+				if (*(bool*)(cmpContext->GetAddressOfReturnValue()))
+					best = j;
+			}
 
-		// With Swap we guarantee that the array always sees all references
-		// if the GC calls the EnumReferences in the middle of the sorting
-		if( best != i )
-			Swap(GetArrayItemPointer(i), GetArrayItemPointer(best));
+			// With Swap we guarantee that the array always sees all references
+			// if the GC calls the EnumReferences in the middle of the sorting
+			if( best != i )
+				Swap(GetArrayItemPointer(i), GetArrayItemPointer(best));
+		}
+	}
+	catch (...)
+	{
+		// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+		if (isNested)
+			cmpContext->PopState();
+		else
+			objType->GetEngine()->ReturnContext(cmpContext);
+		throw;
 	}
 
 	if (cmpContext)
@@ -1713,13 +1774,22 @@ void CScriptArray::CopyBuffer(SArrayBuffer *dst, SArrayBuffer *src)
 					{
 						// TODO: Reuse active context if existing
 						asIScriptContext* ctx = engine->RequestContext();
-						for (; d < max; d++, s++)
+						try
 						{
-							ctx->Prepare(func);
-							ctx->SetObject(*d);
-							ctx->SetArgAddress(0, *s);
-							// TODO: Handle errors
-							ctx->Execute();
+							for (; d < max; d++, s++)
+							{
+								ctx->Prepare(func);
+								ctx->SetObject(*d);
+								ctx->SetArgAddress(0, *s);
+								// TODO: Handle errors
+								ctx->Execute();
+							}
+						}
+						catch (...)
+						{
+							// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+							engine->ReturnContext(ctx);
+							throw;
 						}
 						engine->ReturnContext(ctx);
 					}

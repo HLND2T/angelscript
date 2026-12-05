@@ -149,7 +149,11 @@ enum asEEngineProp
 	asEP_IGNORE_DUPLICATE_SHARED_INTF       = 32,
 	asEP_NO_DEBUG_OUTPUT                    = 33,
 
-	asEP_LAST_PROPERTY
+	asEP_LAST_PROPERTY,
+
+	// HLND2T: An exception that a registered function throws leaves the outermost Execute() instead of
+	// becoming a script exception. Its value stays clear of the properties that upstream adds.
+	asEP_PROPAGATE_APP_EXCEPTIONS           = 0x10000
 };
 
 // Calling conventions

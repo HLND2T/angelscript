@@ -451,6 +451,15 @@ int asCScriptEngine::SetEngineProperty(asEEngineProp property, asPWORD value)
 		ep.noDebugOutput = value ? true : false;
 		break;
 
+	case asEP_PROPAGATE_APP_EXCEPTIONS:
+#ifdef AS_NO_EXCEPTIONS
+		// Without exception handling the exceptions leave the library anyway
+		if( value )
+			return asNOT_SUPPORTED;
+#endif
+		ep.propagateAppExceptions = value ? true : false;
+		break;
+
 	default:
 		return asINVALID_ARG;
 	}
@@ -562,6 +571,9 @@ asPWORD asCScriptEngine::GetEngineProperty(asEEngineProp property) const
 	case asEP_NO_DEBUG_OUTPUT:
 		return ep.noDebugOutput;
 
+	case asEP_PROPAGATE_APP_EXCEPTIONS:
+		return ep.propagateAppExceptions;
+
 	default:
 		return 0;
 	}
@@ -633,6 +645,7 @@ asCScriptEngine::asCScriptEngine()
 		ep.maxCallStackSize              = 0;         // 0 = no limit
 		ep.ignoreDuplicateSharedIntf     = false;
 		ep.noDebugOutput                 = false;
+		ep.propagateAppExceptions        = false;
 	}
 
 	gc.engine = this;
@@ -5057,7 +5070,20 @@ int asCScriptEngine::RefCastObject(void *obj, asITypeInfo *fromType, asITypeInfo
 		ctx->Prepare(universalCastFunc);
 		ctx->SetObject(obj);
 		ctx->SetArgVarType(0, newPtr, toType->GetTypeId() | asTYPEID_OBJHANDLE);
-		ctx->Execute();
+#ifndef AS_NO_EXCEPTIONS
+		try
+		{
+#endif
+			ctx->Execute();
+#ifndef AS_NO_EXCEPTIONS
+		}
+		catch(...)
+		{
+			// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+			ReturnContext(ctx);
+			throw;
+		}
+#endif
 		ReturnContext(ctx);
 
 		// The opCast(?&out) method already incremented the
@@ -5259,15 +5285,31 @@ int asCScriptEngine::CallScriptObjectMethod(void *obj, int funcId)
 	// Set the object
 	ctx->SetObject(obj);
 
-	for (;;)
+#ifndef AS_NO_EXCEPTIONS
+	try
 	{
-		r = ctx->Execute();
+#endif
+		for (;;)
+		{
+			r = ctx->Execute();
 
-		// We can't allow this execution to be suspended
-		// so resume the execution immediately
-		if (r != asEXECUTION_SUSPENDED)
-			break;
+			// We can't allow this execution to be suspended
+			// so resume the execution immediately
+			if (r != asEXECUTION_SUSPENDED)
+				break;
+		}
+#ifndef AS_NO_EXCEPTIONS
 	}
+	catch (...)
+	{
+		// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+		if (isNested)
+			ctx->PopState();
+		else
+			ReturnContext(ctx);
+		throw;
+	}
+#endif
 
 	if (r != asEXECUTION_FINISHED)
 	{

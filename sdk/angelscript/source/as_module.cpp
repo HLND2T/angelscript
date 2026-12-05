@@ -403,7 +403,23 @@ int asCModule::CallInit(asIScriptContext *myCtx)
 					break;
 			}
 
-			r = InitGlobalProp(desc, ctx);
+#ifndef AS_NO_EXCEPTIONS
+			try
+			{
+#endif
+				r = InitGlobalProp(desc, ctx);
+#ifndef AS_NO_EXCEPTIONS
+			}
+			catch(...)
+			{
+				// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS).
+				// As below, the variables that were initialized are freed with the module.
+				if( !myCtx )
+					m_engine->ReturnContext(ctx);
+				m_isGlobalVarInitialized = true;
+				throw;
+			}
+#endif
 		}
 	}
 
@@ -444,7 +460,21 @@ int asCModule::InitGlobalProp(asCGlobalProperty *prop, asIScriptContext *myCtx)
 		r = ctx->Prepare(prop->GetInitFunc());
 		if( r >= 0 )
 		{
-			r = ctx->Execute();
+#ifndef AS_NO_EXCEPTIONS
+			try
+			{
+#endif
+				r = ctx->Execute();
+#ifndef AS_NO_EXCEPTIONS
+			}
+			catch(...)
+			{
+				// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+				if( !myCtx )
+					m_engine->ReturnContext(ctx);
+				throw;
+			}
+#endif
 			if( r != asEXECUTION_FINISHED )
 			{
 				asCString msg;

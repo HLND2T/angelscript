@@ -110,7 +110,24 @@ int asCReader::Read(bool *wasDebugInfoStripped)
 
 		// Initialize the global variables (unless requested not to)
 		if( engine->ep.initGlobalVarsAfterBuild )
-			r = module->ResetGlobalVars(0);
+		{
+#ifndef AS_NO_EXCEPTIONS
+			try
+			{
+#endif
+				r = module->ResetGlobalVars(0);
+#ifndef AS_NO_EXCEPTIONS
+			}
+			catch(...)
+			{
+				// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+				for (asUINT n = 0; n < usedStringConstants.GetLength(); n++)
+					engine->stringFactory->ReleaseStringConstant(usedStringConstants[n]);
+				usedStringConstants.SetLength(0);
+				throw;
+			}
+#endif
+		}
 
 		if( wasDebugInfoStripped )
 			*wasDebugInfoStripped = noDebugInfo;
