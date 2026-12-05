@@ -46,6 +46,10 @@
 #include "as_objecttype.h"
 #include "as_callfunc.h"
 
+#ifndef AS_NO_EXCEPTIONS
+#include <exception>
+#endif
+
 BEGIN_AS_NAMESPACE
 
 class asCScriptFunction;
@@ -160,6 +164,8 @@ public:
 #ifndef AS_NO_EXCEPTIONS
 	void HandleAppException();
 #endif
+	bool HasAppException() const;
+	void ForwardAppException();
 	void DetachEngine();
 
 	void ExecuteNext();
@@ -218,6 +224,10 @@ public:
 	int       m_exceptionLine;
 	int       m_exceptionColumn;
 	bool      m_exceptionWillBeCaught;
+#ifndef AS_NO_EXCEPTIONS
+	// The application exception that leaves the outermost Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+	std::exception_ptr m_appException;
+#endif
 
 	// The last prepared function, and some cached values related to it
 	asCScriptFunction *m_initialFunction;

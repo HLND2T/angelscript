@@ -751,6 +751,7 @@ int CallSystemFunction(int id, asCContext *context)
 	}
 #endif
 	context->m_callingSystemFunction = 0;
+	context->ForwardAppException();
 
 	// Store the returned value in our stack
 	if( (descr->returnType.IsObject() || descr->returnType.IsFuncdef()) && !descr->returnType.IsReference() )

@@ -33,6 +33,7 @@
 #include "as_config.h"
 #include "as_scriptengine.h"
 #include "as_scriptobject.h"
+#include "as_context.h"
 #include "as_texts.h"
 
 BEGIN_AS_NAMESPACE
@@ -77,15 +78,31 @@ asIScriptObject *ScriptObjectFactory(const asCObjectType *objType, asCScriptEngi
 		return 0;
 	}
 
-	for(;;)
+#ifndef AS_NO_EXCEPTIONS
+	try
 	{
-		r = ctx->Execute();
+#endif
+		for(;;)
+		{
+			r = ctx->Execute();
 
-		// We can't allow this execution to be suspended 
-		// so resume the execution immediately
-		if( r != asEXECUTION_SUSPENDED )
-			break;
+			// We can't allow this execution to be suspended
+			// so resume the execution immediately
+			if( r != asEXECUTION_SUSPENDED )
+				break;
+		}
+#ifndef AS_NO_EXCEPTIONS
 	}
+	catch(...)
+	{
+		// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+		if( isNested )
+			ctx->PopState();
+		else
+			engine->ReturnContext(ctx);
+		throw;
+	}
+#endif
 
 	if( r != asEXECUTION_FINISHED )
 	{
@@ -165,15 +182,31 @@ asIScriptObject *ScriptObjectCopyFactory(const asCObjectType *objType, void *ori
 	// Let the context handle the case for argument by ref (&) or by handle (@)
 	ctx->SetArgObject(0, origObj);
 
-	for (;;)
+#ifndef AS_NO_EXCEPTIONS
+	try
 	{
-		r = ctx->Execute();
+#endif
+		for (;;)
+		{
+			r = ctx->Execute();
 
-		// We can't allow this execution to be suspended 
-		// so resume the execution immediately
-		if (r != asEXECUTION_SUSPENDED)
-			break;
+			// We can't allow this execution to be suspended
+			// so resume the execution immediately
+			if (r != asEXECUTION_SUSPENDED)
+				break;
+		}
+#ifndef AS_NO_EXCEPTIONS
 	}
+	catch (...)
+	{
+		// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+		if (isNested)
+			ctx->PopState();
+		else
+			engine->ReturnContext(ctx);
+		throw;
+	}
+#endif
 
 	if (r != asEXECUTION_FINISHED)
 	{
@@ -703,19 +736,34 @@ void asCScriptObject::CallDestructor()
 			{
 				ctx->SetObject(this);
 
-				for(;;)
+#ifndef AS_NO_EXCEPTIONS
+				try
 				{
-					r = ctx->Execute();
+#endif
+					for(;;)
+					{
+						r = ctx->Execute();
 
-					// If the script tries to suspend itself just restart it
-					if( r != asEXECUTION_SUSPENDED )
-						break;
+						// If the script tries to suspend itself just restart it
+						if( r != asEXECUTION_SUSPENDED )
+							break;
+					}
+#ifndef AS_NO_EXCEPTIONS
 				}
+				catch(...)
+				{
+					// Only a call that is not nested lets an application exception leave
+					// Execute() (asEP_PROPAGATE_APP_EXCEPTIONS). It is ignored like the
+					// script exceptions in the destructor, as it cannot leave the release.
+					r = asEXECUTION_EXCEPTION;
+				}
+#endif
 
 				// Exceptions in the destructor will be ignored, as there is not much
 				// that can be done about them. However a request to abort the execution
-				// will be forwarded to the outer execution, in case of a nested call.
-				if( r == asEXECUTION_ABORTED )
+				// will be forwarded to the outer execution, in case of a nested call,
+				// and so will an application exception (asEP_PROPAGATE_APP_EXCEPTIONS).
+				if( r == asEXECUTION_ABORTED || (isNested && static_cast<asCContext*>(ctx)->HasAppException()) )
 					doAbort = true;
 
 				// Observe, even though the current destructor was aborted or an exception
@@ -992,15 +1040,31 @@ int asCScriptObject::CopyFromAs(const asCScriptObject *other, asCObjectType *in_
 			r = ctx->SetObject(this);
 			asASSERT( r >= 0 );
 
-			for(;;)
+#ifndef AS_NO_EXCEPTIONS
+			try
 			{
-				r = ctx->Execute();
+#endif
+				for(;;)
+				{
+					r = ctx->Execute();
 
-				// We can't allow this execution to be suspended 
-				// so resume the execution immediately
-				if( r != asEXECUTION_SUSPENDED )
-					break;
+					// We can't allow this execution to be suspended
+					// so resume the execution immediately
+					if( r != asEXECUTION_SUSPENDED )
+						break;
+				}
+#ifndef AS_NO_EXCEPTIONS
 			}
+			catch(...)
+			{
+				// An application exception leaves Execute() (asEP_PROPAGATE_APP_EXCEPTIONS)
+				if( isNested )
+					ctx->PopState();
+				else
+					engine->ReturnContext(ctx);
+				throw;
+			}
+#endif
 
 			if( r != asEXECUTION_FINISHED )
 			{

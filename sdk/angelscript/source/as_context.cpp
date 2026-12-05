@@ -776,6 +776,12 @@ int asCContext::Unprepare()
 	if( m_status == asEXECUTION_ACTIVE || m_status == asEXECUTION_SUSPENDED )
 		return asCONTEXT_ACTIVE;
 
+#ifndef AS_NO_EXCEPTIONS
+	// An application exception that did not leave the outermost call goes with it
+	if( m_appException && !IsNested() )
+		m_appException = std::exception_ptr();
+#endif
+
 	// Set the context as active so that any clean up code can use access it if desired
 	asCThreadLocalData *tld = asPushActiveContext((asIScriptContext *)this);
 	asDWORD count = m_refCount.get();
@@ -1480,6 +1486,12 @@ int asCContext::Execute()
 	// by filling up the thread call stack
 	if (tld->activeContexts.GetLength() > m_engine->ep.maxNestedCalls)
 		SetInternalException(TXT_TOO_MANY_NESTED_CALLS);
+	else if( HasAppException() )
+	{
+		// A nested call runs no script while an application exception
+		// is on its way out of the outer call (asEP_PROPAGATE_APP_EXCEPTIONS)
+		SetInternalException(TXT_EXCEPTION_CAUGHT, false);
+	}
 	else if( m_regs.programPointer == 0 )
 		SetProgramPointer();
 
@@ -1527,6 +1539,24 @@ int asCContext::Execute()
 
 	// Pop the active context
 	asPopActiveContext(tld, this);
+
+#ifndef AS_NO_EXCEPTIONS
+	// The application exception leaves the outermost call, now that the VM has stopped
+	// and the context is no longer active. A nested call returns the exception state,
+	// and the code that nested it forwards the exception to the outer call.
+	if( m_appException && !IsNested() )
+	{
+		if( m_doAbort )
+		{
+			m_doAbort = false;
+			m_status = asEXECUTION_ABORTED;
+		}
+
+		std::exception_ptr appException = m_appException;
+		m_appException = std::exception_ptr();
+		std::rethrow_exception(appException);
+	}
+#endif
 
 	if( m_status == asEXECUTION_FINISHED )
 	{
@@ -4714,6 +4744,7 @@ void asCContext::ExecuteNext()
 				}
 #endif
 				m_callingSystemFunction = 0;
+				ForwardAppException();
 				*(asPWORD*)&m_regs.valueRegister = (asPWORD)ptr;
 			}
 
@@ -4868,8 +4899,9 @@ void asCContext::SetInternalException(const char *descr, bool allowCatch)
 		m_exceptionColumn     = 0;
 	}
 
-	// Recursively search the callstack for try/catch blocks
-	m_exceptionWillBeCaught = allowCatch && FindExceptionTryCatch();
+	// Recursively search the callstack for try/catch blocks. The script cannot catch the
+	// exception while an application exception is on its way out (asEP_PROPAGATE_APP_EXCEPTIONS).
+	m_exceptionWillBeCaught = allowCatch && !HasAppException() && FindExceptionTryCatch();
 
 	if( m_exceptionCallback )
 		CallExceptionCallback();
@@ -5598,6 +5630,16 @@ void asCContext::CallExceptionCallback()
 void asCContext::HandleAppException()
 {
 	// This method is called from within a catch(...) block
+	if( m_engine->ep.propagateAppExceptions )
+	{
+		// Keep the exception for the outermost Execute() to rethrow once the VM has
+		// stopped. The script exception that stops the VM cannot be caught by the script.
+		if( !m_appException )
+			m_appException = std::current_exception();
+		SetInternalException(TXT_EXCEPTION_CAUGHT, false);
+		return;
+	}
+
 	if (m_engine->translateExceptionCallback)
 	{
 		// Allow the application to translate the application exception to a proper exception string
@@ -5612,6 +5654,25 @@ void asCContext::HandleAppException()
 		SetException(TXT_EXCEPTION_CAUGHT);
 }
 #endif
+
+// internal
+bool asCContext::HasAppException() const
+{
+#ifndef AS_NO_EXCEPTIONS
+	return m_appException ? true : false;
+#else
+	return false;
+#endif
+}
+
+// internal
+// Called when a registered function returns to the VM. An application exception that a
+// nested call kept, without an exception set on this call, stops this call as well.
+void asCContext::ForwardAppException()
+{
+	if( m_status == asEXECUTION_ACTIVE && !m_inExceptionHandler && HasAppException() )
+		SetInternalException(TXT_EXCEPTION_CAUGHT, false);
+}
 
 // interface
 void asCContext::ClearLineCallback()
@@ -5682,6 +5743,7 @@ int asCContext::CallGeneric(asCScriptFunction *descr)
 	}
 #endif
 	m_callingSystemFunction = 0;
+	ForwardAppException();
 
 	m_regs.valueRegister = gen.returnVal;
 	m_regs.objectRegister = gen.objectRegister;

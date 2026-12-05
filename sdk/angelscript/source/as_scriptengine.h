@@ -506,6 +506,7 @@ public:
 		asUINT maxCallStackSize;
 		bool   ignoreDuplicateSharedIntf;
 		bool   noDebugOutput;
+		bool   propagateAppExceptions;
 	} ep;
 
 	// Callbacks
